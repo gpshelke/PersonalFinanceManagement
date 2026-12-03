@@ -1,0 +1,152 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Paisa – Personal Finance Manager</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--tx:#1d2320;--mu:#6b746f;--ac:#0f6b4f;--ln:#e4e1d8;--in:#0f6b4f;--out:#b3402f;--nt:#2b5aa8}
+[data-theme=dark]{--bg:#111513;--card:#1a201d;--tx:#e8ece9;--mu:#8e9993;--ac:#4cc29a;--ln:#2a322e;--in:#4cc29a;--out:#e8836f;--nt:#7ea6e8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px Inter,system-ui,sans-serif;display:flex;min-height:100vh}
+h1,h2{font-family:Fraunces,serif;margin:0}h2{font-size:1.25rem;margin:1.2rem 0 .6rem}
+nav{width:200px;padding:1rem;border-right:1px solid var(--ln);display:flex;flex-direction:column;gap:.25rem;position:sticky;top:0;height:100vh}
+nav a{padding:.6rem .8rem;border-radius:8px;cursor:pointer;color:var(--mu)}nav a.on{background:var(--ac);color:#fff}
+main{flex:1;min-width:0;padding:1rem 1.5rem 5rem;max-width:1100px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem}.hdr{display:flex;gap:.5rem}
+button,.btn{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:.55rem .9rem;font:inherit;cursor:pointer}
+button.ghost{background:transparent;color:var(--tx);border:1px solid var(--ln)}button.sm{padding:.25rem .5rem;font-size:.8rem}button.red{background:var(--out)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:.8rem}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:.9rem;min-width:0}
+.card small{color:var(--mu)}.card b{display:block;font-size:1.2rem;margin-top:.2rem}.card.big{grid-column:1/-1;border-color:var(--ac)}.card.big b{font-size:1.9rem;font-family:Fraunces,serif}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:.8rem}.cv{position:relative;height:240px}
+.wrap{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:.5rem;text-align:left;border-bottom:1px solid var(--ln);white-space:nowrap}
+.pill{padding:.1rem .5rem;border-radius:99px;font-size:.75rem;border:1px solid currentColor}.in{color:var(--in)}.out{color:var(--out)}.nt{color:var(--nt)}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.5rem 0}
+input,select,textarea{width:100%;padding:.55rem;border-radius:8px;border:1px solid var(--ln);background:var(--bg);color:var(--tx);font:inherit}
+label{display:block;margin:.5rem 0;font-size:.85rem;color:var(--mu)}
+dialog{border:1px solid var(--ln);border-radius:14px;background:var(--card);color:var(--tx);width:min(440px,94vw);padding:1.2rem}dialog::backdrop{background:#0007}
+#banner .card{margin-bottom:.8rem;border-color:var(--out)}.empty{padding:2rem;text-align:center;color:var(--mu)}
+@media(max-width:760px){body{display:block}nav{position:fixed;bottom:0;left:0;right:0;top:auto;width:auto;height:auto;flex-direction:row;overflow-x:auto;z-index:5;background:var(--card);border-top:1px solid var(--ln);border-right:0;padding:.3rem}nav a{padding:.5rem .7rem;white-space:nowrap}main{padding:1rem .8rem 5rem}}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script></head>
+<body>
+<nav id="nav"></nav>
+<main>
+<header><h1>My Paisa</h1><div class="hdr"><button class="ghost" id="theme">Theme</button><button id="add">+ Add</button></div></header>
+<div id="banner"></div><section id="view"></section>
+</main>
+<dialog id="dlg"></dialog>
+<script>
+// IndexedDB wrapper: stores tx, acc, cats, meta
+const DB={db:null,
+open(){return new Promise((ok,no)=>{const r=indexedDB.open('mypaisa',1);
+r.onupgradeneeded=e=>{const d=e.target.result;['tx','acc','cats'].forEach(s=>d.createObjectStore(s,{keyPath:'id'}));d.createObjectStore('meta',{keyPath:'k'})};
+r.onsuccess=()=>{this.db=r.result;ok()};r.onerror=()=>no(r.error)})},
+_r(s,m,...a){return new Promise((ok,no)=>{const q=this.db.transaction(s,m==='getAll'?'readonly':'readwrite').objectStore(s)[m](...a);q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)})},
+all(s){return this._r(s,'getAll')},put(s,o){return this._r(s,'put',o)},del(s,id){return this._r(s,'delete',id)},clear(s){return this._r(s,'clear')}};
+
+const $=s=>document.querySelector(s),uid=()=>crypto.randomUUID();
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=p=>(p<0?'-':'')+'₹'+(Math.abs(p)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const toP=v=>Math.round(parseFloat(v)*100);
+const TY={income:['Income','in',1],expense:['Expense','out',-1],borrow:['Loan Borrowed','nt',1],repay:['Loan Repayment','nt',-1],interest:['Interest Payment','out',-1],lend:['Loan Given','nt',-1],receive:['Money Received Back','nt',1],transfer:['Transfer','nt',0]};
+const DEF={income:['Salary','Freelance Income','Money Received from Family','Money Received from Friends','Gift Received','Refund','Other Income'],expense:['Food','Groceries','Rent','Travel','Shopping','Electricity Bill','Mobile Recharge','Medical','Family Expenses','Entertainment','Other Expenses']};
+let cr=['',''],S={tx:[],acc:[],cats:[]},view='dash',period='month',page=0,q={s:'',acc:'',cat:''},sort='date',charts={};
+const VIEWS={dash:'Dashboard',tx:'Transactions',loans:'Loans',acc:'Accounts',rep:'Reports',man:'Management',bak:'Backup & Restore'};
+
+async function load(){[S.tx,S.acc,S.cats]=await Promise.all([DB.all('tx'),DB.all('acc'),DB.all('cats')]);S.tx.sort((a,b)=>b.date.localeCompare(a.date)||b.ts-a.ts);render()}
+const accName=id=>S.acc.find(a=>a.id===id)?.name||'—';
+const cats=k=>[...DEF[k],...S.cats.filter(c=>c.kind===k).map(c=>c.name)];
+function bal(a){return S.tx.reduce((s,t)=>t.type==='transfer'?s+(t.to===a.id?t.amount:0)-(t.acc===a.id?t.amount:0):t.acc===a.id?s+TY[t.type][2]*t.amount:s,a.opening)}
+function loans(excl){const m={};for(const t of S.tx){if(t.id===excl||!['borrow','repay','lend','receive'].includes(t.type))continue;const b=t.type==='borrow'||t.type==='repay',k=(b?'B|':'L|')+t.party.toLowerCase();const o=m[k]??={b,party:t.party,given:0,paid:0,rate:'',due:''};if(t.rate)o.rate=t.rate;if(t.due)o.due=t.due;(t.type==='borrow'||t.type==='lend'?o.given+=t.amount:o.paid+=t.amount)}return Object.values(m).map(o=>({...o,out:o.given-o.paid}))}
+function range(p){const n=new Date(),y=n.getFullYear(),m=n.getMonth(),d=x=>x.toISOString().slice(0,10),L=(a,b)=>[d(new Date(Date.UTC(y,a,1))),d(new Date(Date.UTC(y,b,0)))];
+const td=new Date(Date.now()-n.getTimezoneOffset()*6e4).toISOString().slice(0,10),wk=new Date(n);wk.setDate(n.getDate()-((n.getDay()+6)%7));const ws=new Date(wk-wk.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+return p==='today'?[td,td]:p==='week'?[ws,'9999']:p==='custom'?[cr[0]||'0000',cr[1]||'9999']:p==='month'?L(m,m+1):p==='last'?L(m-1,m):p==='3m'?L(m-2,m+1):p==='year'?L(0,12):['0000','9999']}
+function stats(){const [a,b]=range(period),T=S.tx.filter(t=>t.date>=a&&t.date<=b);let inc=0,exp=0;const ci={},ce={};
+for(const t of T){if(t.type==='income'){inc+=t.amount;ci[t.cat]=(ci[t.cat]||0)+t.amount}if(t.type==='expense'||t.type==='interest'){exp+=t.amount;const c=t.type==='interest'?'Loan Interest':t.cat;ce[c]=(ce[c]||0)+t.amount}}
+const L=loans(),liab=L.filter(l=>l.b).reduce((s,l)=>s+l.out,0),rec=L.filter(l=>!l.b).reduce((s,l)=>s+l.out,0),cash=S.acc.reduce((s,a)=>s+bal(a),0);
+const oa=S.cats.filter(c=>c.kind==='asset').reduce((s,c)=>s+c.amount,0),ol=S.cats.filter(c=>c.kind==='liab').reduce((s,c)=>s+c.amount,0);return{T,inc,exp,ci,ce,liab,ol,oa,rec,cash,assets:cash+rec+oa,nw:cash+rec+oa-liab-ol}}
+
+function render(){const n=$('#nav');n.innerHTML=Object.entries(VIEWS).map(([k,v])=>`<a data-v="${k}" class="${k===view?'on':''}">${v}</a>`).join('');
+n.querySelectorAll('a').forEach(a=>a.onclick=()=>{view=a.dataset.v;page=0;render()});
+Object.values(charts).forEach(c=>c.destroy());charts={};
+if(!S.acc.length)return setup();
+const lb=+localStorage.lastBackup||0;$('#banner').innerHTML=Date.now()-lb>7*864e5&&S.tx.length?`<div class="card">Backup overdue. Data lives only in this browser and is lost if browser data is cleared or you change device. <a href="#" onclick="view='bak';render();return false" style="color:var(--ac)">Export a backup</a>.</div>`:'';
+$('#view').innerHTML=({dash,tx:txv,loans:loansv,acc:accv,rep:repv,man:manv,bak:bakv})[view]();
+if(view==='dash'||view==='rep')charts_()}
+const perSel=()=>`<select style="width:auto" onchange="period=this.value;render()">${[['today','Today'],['week','This week'],['month','This month'],['last','Last month'],['3m','Last 3 months'],['year','This year'],['custom','Custom range'],['all','All time']].map(([v,l])=>`<option value="${v}" ${v===period?'selected':''}>${l}</option>`).join('')}</select>${period==='custom'?`<input type="date" style="width:auto" value="${cr[0]}" onchange="cr[0]=this.value;render()"><input type="date" style="width:auto" value="${cr[1]}" onchange="cr[1]=this.value;render()">`:''}`;
+const card=(l,v,c='')=>`<div class="card ${c}"><small>${l}</small><b>${fmt(v)}</b></div>`;
+function dash(){const s=stats(),sv=s.inc-s.exp;return `<div class="row">${perSel()}</div><div class="grid">${card('Net worth',s.nw,'big')}${card('Available balance',s.cash)}${card('Total assets',s.assets)}${card('Total liabilities',s.liab+s.ol)}${card('Income',s.inc)}${card('Expenses',s.exp)}${card('Savings',sv)}<div class="card"><small>Savings rate</small><b>${s.inc?(sv/s.inc*100).toFixed(1):0}%</b></div>${card('Borrowed outstanding',s.liab)}${card('Receivable',s.rec)}</div>
+<div class="cols"><div><h2>Expenses</h2><div class="card cv"><canvas id="c1"></canvas></div></div><div><h2>Income vs expenses by month</h2><div class="card cv"><canvas id="c2"></canvas></div></div><div><h2>Accounts</h2><div class="card cv"><canvas id="c3"></canvas></div></div><div><h2>Net worth history</h2><div class="card cv"><canvas id="c4"></canvas></div></div><div><h2>Loans outstanding</h2><div class="card cv"><canvas id="c5"></canvas></div></div></div><h2>Recent</h2>${table(S.tx.slice(0,6),false)}`}
+function charts_(){const s=stats(),pal=['#0f6b4f','#b3402f','#2b5aa8','#c89b2c','#7a4fa3','#3a9bb0','#8a8f3a','#c46b9a'];const dn=(id,o)=>{const e=$('#'+id);if(!e)return;const k=Object.keys(o),t=Object.values(o).reduce((a,b)=>a+b,0);charts[id]=new Chart(e,{type:'doughnut',data:{labels:k.map(x=>`${x} (${(o[x]/t*100).toFixed(0)}%)`),datasets:[{data:Object.values(o).map(v=>v/100),backgroundColor:pal}]},options:{maintainAspectRatio:false,plugins:{legend:{position:'bottom'}}}})};
+dn('c1',s.ce);const ac={};S.acc.forEach(a=>{const b=bal(a);if(b>0)ac[a.name]=b});dn('c3',ac);const lo={};loans().filter(l=>l.b&&l.out>0).forEach(l=>lo[l.party]=l.out);dn('c5',lo);
+if($('#c4')&&S.tx.length){const ex=s.oa-s.ol,nwAt=e=>{let v=S.acc.reduce((a,b)=>a+b.opening,0)+ex;for(const t of S.tx){if(t.date>e||t.type==='transfer')continue;if(['income','expense','interest'].includes(t.type))v+=TY[t.type][2]*t.amount}return v},first=S.tx.reduce((a,t)=>t.date<a?t.date:a,'9999').slice(0,7),now=new Date().toISOString().slice(0,7),lab=[];for(let y=+first.slice(0,4),m=+first.slice(5);;){const k=y+'-'+String(m).padStart(2,'0');lab.push(k);if(k>=now)break;if(++m>12){m=1;y++}}
+charts.c4=new Chart($('#c4'),{type:'line',data:{labels:lab,datasets:[{label:'Net worth',data:lab.map(k=>nwAt(k+'-31')/100),borderColor:'#0f6b4f',tension:.3}]},options:{maintainAspectRatio:false}})}
+const m={};S.tx.forEach(t=>{const k=t.date.slice(0,7);m[k]??={i:0,e:0};if(t.type==='income')m[k].i+=t.amount;if(t.type==='expense'||t.type==='interest')m[k].e+=t.amount});const ks=Object.keys(m).sort().slice(-12);
+if($('#c2'))charts.c2=new Chart($('#c2'),{type:'bar',data:{labels:ks,datasets:[{label:'Income',data:ks.map(k=>m[k].i/100),backgroundColor:'#0f6b4f'},{label:'Expenses',data:ks.map(k=>m[k].e/100),backgroundColor:'#b3402f'}]},options:{maintainAspectRatio:false}})}
+function table(L,act=true){if(!L.length)return'<div class="card empty">No transactions yet. Tap “+ Add” to record your first one.</div>';
+return`<div class="wrap card"><table><tr><th>Date</th><th>Type</th><th>Category</th><th>Description</th><th>Account</th><th>Amount</th>${act?'<th></th>':''}</tr>${L.map(t=>{const[n,c,sg]=TY[t.type];return`<tr><td>${t.date}</td><td><span class="pill ${c}">${n}</span></td><td>${esc(t.cat||t.party||'')}</td><td>${esc(t.desc)}</td><td>${accName(t.acc)}${t.type==='transfer'?' → '+accName(t.to):''}</td><td class="${sg>0?'in':sg<0?'out':'nt'}">${fmt(t.amount)}</td>${act?`<td><button class="sm ghost" onclick="openForm('${t.type}','${t.id}')">Edit</button> <button class="sm red" onclick="delTx('${t.id}')">Delete</button></td>`:''}</tr>`}).join('')}</table></div>`}
+function txv(){let L=S.tx.filter(t=>(!q.acc||t.acc===q.acc||t.to===q.acc)&&(!q.cat||t.cat===q.cat)&&(!q.s||JSON.stringify([t.desc,t.cat,t.party,t.notes]).toLowerCase().includes(q.s.toLowerCase())));
+if(sort==='amt')L=[...L].sort((a,b)=>b.amount-a.amount);const P=25,pg=Math.ceil(L.length/P)||1;
+return`<div class="row"><input style="flex:2" placeholder="Search" value="${esc(q.s)}" onchange="q.s=this.value;page=0;render()"><select style="flex:1" onchange="q.acc=this.value;page=0;render()"><option value="">All accounts</option>${S.acc.map(a=>`<option value="${a.id}" ${q.acc===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select><select style="flex:1" onchange="q.cat=this.value;page=0;render()"><option value="">All categories</option>${[...cats('income'),...cats('expense')].map(c=>`<option ${q.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select><select style="flex:1" onchange="sort=this.value;render()"><option value="date">Sort: date</option><option value="amt" ${sort==='amt'?'selected':''}>Sort: amount</option></select></div>${table(L.slice(page*P,page*P+P))}<div class="row"><button class="ghost sm" ${page?'':'disabled'} onclick="page--;render()">Prev</button> ${page+1}/${pg} <button class="ghost sm" ${page+1<pg?'':'disabled'} onclick="page++;render()">Next</button></div>`}
+function loansv(){const L=loans(),sec=(b,t)=>{const l=L.filter(x=>x.b===b);return`<h2>${t}</h2>${l.length?`<div class="wrap card"><table><tr><th>Person</th><th>Original</th><th>${b?'Repaid':'Received back'}</th><th>Outstanding</th>${b?'<th>Rate</th><th>Due</th>':''}</tr>${l.map(x=>`<tr><td>${esc(x.party)}</td><td>${fmt(x.given)}</td><td>${fmt(x.paid)}</td><td><b>${fmt(x.out)}</b></td>${b?`<td>${x.rate?x.rate+'%':''}</td><td>${x.due||''}</td>`:''}</tr>`).join('')}</table></div>`:'<div class="card empty">None recorded.</div>'}`};
+return`<div class="row"><button onclick="openForm('borrow')">+ Borrow</button><button onclick="openForm('repay')">+ Repay</button><button onclick="openForm('interest')">+ Interest</button><button onclick="openForm('lend')">+ Give loan</button><button onclick="openForm('receive')">+ Receive back</button></div>${sec(true,'Loans borrowed (liabilities)')}${sec(false,'Loans given (receivables)')}`}
+function accv(){return`<div class="row"><button onclick="openForm('transfer')">+ Transfer</button><button class="ghost" onclick="accForm()">+ New account</button></div><div class="grid">${S.acc.map(a=>`<div class="card"><small>${esc(a.name)} · ${a.kind}</small><b>${fmt(bal(a))}</b><small>Opening ${fmt(a.opening)}</small><div class="row"><button class="sm ghost" onclick="accForm('${a.id}')">Edit</button><button class="sm red" onclick="delAcc('${a.id}')">Delete</button></div></div>`).join('')}</div>`}
+function repv(){const s=stats(),r=(o)=>Object.entries(o).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${fmt(v)}</td><td>${(v/(Object.values(o).reduce((a,b)=>a+b,0))*100).toFixed(1)}%</td></tr>`).join('')||'<tr><td colspan=3>No data</td></tr>';
+return`<div class="row">${perSel()}<button class="ghost" onclick="csv(stats().T)">Export CSV</button></div><div class="grid">${card('Income',s.inc)}${card('Expenses',s.exp)}${card('Net savings',s.inc-s.exp)}${card('Net worth',s.nw)}</div><div class="cols"><div><h2>Income by category</h2><div class="wrap card"><table>${r(s.ci)}</table></div></div><div><h2>Expenses by category</h2><div class="wrap card"><table>${r(s.ce)}</table></div></div></div>`}
+function bakv(){const lb=+localStorage.lastBackup;return`<div class="card"><small>Last backup</small><b style="font-size:1rem">${lb?new Date(lb).toLocaleString():'Never'}</b><p>Your data is stored in this browser (IndexedDB). It can be lost if browser data is cleared or you switch device. Download backups regularly and keep them somewhere safe.</p><div class="row"><button onclick="exportJSON()">Export JSON backup</button><button class="ghost" onclick="csv(S.tx)">Export all CSV</button><button class="ghost" onclick="$('#imp').click()">Import backup</button><input id="imp" type="file" accept=".json" hidden onchange="importJSON(this.files[0])"></div></div>`}
+
+// ---- forms
+const dlg=$('#dlg'),show=()=>{if(!dlg.open)dlg.showModal()};
+function openForm(type,id){const t=id?S.tx.find(x=>x.id===id):{type,date:new Date().toISOString().slice(0,10),amount:0};type=t.type;const isLoan=['borrow','repay','lend','receive','interest'].includes(type),pl=[...new Set(loans().filter(l=>type==='lend'||type==='receive'?!l.b:l.b).map(l=>l.party))];
+const cl=type==='income'||type==='expense'?cats(type):null,lbl={income:'Received in',borrow:'Received in',receive:'Received in',transfer:'From'}[type]||'Paid from';
+dlg.innerHTML=`<h2>${id?'Edit':'Add'} · ${TY[type][0]}</h2><form id="f"><label>Amount (₹)<input name="amount" type="number" step="0.01" min="0.01" value="${t.amount?t.amount/100:''}" required></label><label>Date<input name="date" type="date" value="${t.date}" required></label>
+<label>${lbl}<select name="acc">${S.acc.map(a=>`<option value="${a.id}" ${t.acc===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label>
+${type==='transfer'?`<label>To<select name="to">${S.acc.map(a=>`<option value="${a.id}" ${t.to===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label>`:''}
+${cl?`<label>Category<select name="cat">${cl.map(c=>`<option ${t.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label><button type="button" class="ghost sm" onclick="newCat('${type}')">+ New category</button>`:''}
+${isLoan?`<label>${type==='lend'||type==='receive'?'Borrower':'Lender'} name<input name="party" list="pl" value="${esc(t.party||'')}" required><datalist id="pl">${pl.map(p=>`<option value="${esc(p)}">`).join('')}</datalist></label>`:''}
+${type==='borrow'?`<label>Interest rate % (optional)<input name="rate" type="number" step="0.01" value="${t.rate||''}"></label><label>Due date (optional)<input name="due" type="date" value="${t.due||''}"></label>`:''}<label>Description<input name="desc" value="${esc(t.desc||'')}"></label><label>Notes<textarea name="notes" rows="2">${esc(t.notes||'')}</textarea></label>
+<div class="row"><button>Save</button><button type="button" class="ghost" onclick="dlg.close()">Cancel</button></div></form>`;
+$('#f').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),amt=toP(f.amount);
+if(!(amt>0))return alert('Amount must be greater than zero.');if(!f.date||isNaN(Date.parse(f.date)))return alert('Enter a valid date.');if(type==='transfer'&&f.acc===f.to)return alert('Choose two different accounts.');
+if(type==='repay'||type==='receive'){const l=loans(id).find(x=>x.b===(type==='repay')&&x.party.toLowerCase()===f.party.trim().toLowerCase());if(!l)return alert('No matching loan found for that name.');if(amt>l.out&&!confirm(`This is more than the outstanding ${fmt(l.out)}. Record anyway?`))return}
+if(!id&&S.tx.some(x=>x.type===type&&x.amount===amt&&x.date===f.date&&x.acc===f.acc&&x.desc===f.desc&&Date.now()-x.ts<6e4)&&!confirm('A similar transaction was just added. Add another?'))return;
+const o={...t,id:id||uid(),ts:t.ts||Date.now(),type,amount:amt,date:f.date,acc:f.acc,to:f.to,cat:f.cat,party:f.party?.trim(),rate:f.rate||'',due:f.due||'',desc:f.desc.trim(),notes:f.notes.trim()};
+await DB.put('tx',o);dlg.close();load()};show()}
+async function newCat(k){const n=prompt('New category name');if(!n?.trim())return;await DB.put('cats',{id:uid(),kind:k,name:n.trim()});S.cats=await DB.all('cats');dlg.close();openForm(k)}
+async function delTx(id){const t=S.tx.find(x=>x.id===id);if(confirm(`Delete this ${TY[t.type][0]} of ${fmt(t.amount)}? Balances, loans and reports will be recalculated.`)){await DB.del('tx',id);load()}}
+function accForm(id){const a=S.acc.find(x=>x.id===id)||{name:'',kind:'Bank',opening:0};
+dlg.innerHTML=`<h2>${id?'Edit':'New'} account</h2><form id="f"><label>Name<input name="name" value="${esc(a.name)}" required></label><label>Type<select name="kind">${['Bank','Cash','Wallet','Other'].map(k=>`<option ${a.kind===k?'selected':''}>${k}</option>`).join('')}</select></label><label>Opening balance (₹) — adjusting this changes the account balance, not income<input name="opening" type="number" step="0.01" value="${a.opening/100}"></label><div class="row"><button>Save</button><button type="button" class="ghost" onclick="dlg.close()">Cancel</button></div></form>`;
+$('#f').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));await DB.put('acc',{...a,id:id||uid(),name:f.name.trim(),kind:f.kind,opening:toP(f.opening||0)});dlg.close();load()};show()}
+async function delAcc(id){const n=S.tx.filter(t=>t.acc===id||t.to===id).length;if(n)return alert(`This account has ${n} transactions. Delete or move them first.`);if(confirm('Delete this account?')){await DB.del('acc',id);load()}}
+function setup(){$('#view').innerHTML='';dlg.innerHTML=`<h2>Welcome to My Paisa</h2><p>Enter what you have today. These are opening balances, not income.</p><form id="f"><label>Kotak Bank balance (₹)<input name="k" type="number" step="0.01" value="0"></label><label>Cash in hand (₹)<input name="c" type="number" step="0.01" value="0"></label><button>Start</button></form>`;
+$('#f').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));await DB.put('acc',{id:uid(),name:'Kotak Bank',kind:'Bank',opening:toP(f.k||0)});await DB.put('acc',{id:uid(),name:'Cash in Hand',kind:'Cash',opening:toP(f.c||0)});dlg.close();load()};dlg.addEventListener('cancel',e=>e.preventDefault());if(!dlg.open)show()}
+
+// ---- management
+function manv(){const ctab=k=>`<h2>${k==='income'?'Income':'Expense'} categories</h2><div class="card">${DEF[k].map(c=>`<div class="row"><span style="flex:1">${esc(c)}</span><small>default</small></div>`).join('')}${S.cats.filter(c=>c.kind===k).map(c=>`<div class="row"><span style="flex:1">${esc(c.name)}</span><button class="sm ghost" onclick="renCat('${c.id}')">Rename</button><button class="sm red" onclick="delCat('${c.id}')">Delete</button></div>`).join('')}<button class="sm" onclick="newCat2('${k}')">+ Add</button></div>`,
+oth=(k,t)=>`<h2>${t}</h2><div class="card">${S.cats.filter(c=>c.kind===k).map(c=>`<div class="row"><span style="flex:1">${esc(c.name)} · ${fmt(c.amount)}</span><button class="sm ghost" onclick="othForm('${k}','${c.id}')">Edit</button><button class="sm red" onclick="delOth('${c.id}')">Delete</button></div>`).join('')||'<small>None yet.</small>'}<button class="sm" onclick="othForm('${k}')">+ Add</button></div>`;
+return`<div class="cols"><div>${ctab('income')}</div><div>${ctab('expense')}</div><div>${oth('asset','Other assets')}${oth('liab','Other liabilities')}<h2>Opening balances</h2><div class="card"><small>Edit an account’s opening balance in Accounts.</small><div class="row"><button class="sm ghost" onclick="view='acc';render()">Go to Accounts</button></div></div></div></div><h2>Danger zone</h2><div class="card"><button class="red" onclick="resetAll()">Delete all data</button></div>`}
+async function newCat2(k){const n=prompt('Category name');if(!n?.trim())return;await DB.put('cats',{id:uid(),kind:k,name:n.trim()});load()}
+async function renCat(id){const c=S.cats.find(x=>x.id===id),n=prompt('Rename category',c.name);if(!n?.trim()||n.trim()===c.name)return;for(const t of S.tx.filter(t=>t.cat===c.name&&t.type===c.kind)){t.cat=n.trim();await DB.put('tx',t)}c.name=n.trim();await DB.put('cats',c);load()}
+async function delCat(id){const c=S.cats.find(x=>x.id===id),to=c.kind==='income'?'Other Income':'Other Expenses',U=S.tx.filter(t=>t.cat===c.name&&t.type===c.kind);if(!confirm(U.length?`${U.length} transactions use “${c.name}”. They will move to “${to}”. Continue?`:'Delete this category?'))return;for(const t of U){t.cat=to;await DB.put('tx',t)}await DB.del('cats',id);load()}
+function othForm(kind,id){const o=S.cats.find(x=>x.id===id)||{name:'',amount:0};dlg.innerHTML=`<h2>${id?'Edit':'Add'} ${kind==='asset'?'asset':'liability'}</h2><form id="f"><label>Name<input name="name" value="${esc(o.name)}" required></label><label>Value (₹)<input name="amount" type="number" step="0.01" min="0.01" value="${o.amount?o.amount/100:''}" required></label><div class="row"><button>Save</button><button type="button" class="ghost" onclick="dlg.close()">Cancel</button></div></form>`;$('#f').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),a=toP(f.amount);if(!(a>0))return alert('Amount must be greater than zero.');await DB.put('cats',{...o,id:id||uid(),kind,name:f.name.trim(),amount:a});dlg.close();load()};show()}
+async function delOth(id){if(confirm('Delete this item? Net worth will update.')){await DB.del('cats',id);load()}}
+async function resetAll(){if(confirm('Delete ALL data in this browser? Export a backup first.')&&confirm('Really delete everything? This cannot be undone.')){for(const x of['tx','acc','cats'])await DB.clear(x);load()}}
+// ---- backup
+const dl=(name,txt,type)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click()};
+function exportJSON(){dl(`my-paisa-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify({app:'my-paisa',version:1,exported:new Date().toISOString(),tx:S.tx,acc:S.acc,cats:S.cats},null,1),'application/json');localStorage.lastBackup=Date.now();render()}
+function csv(L){const h=['Date','Type','Category','Party','Description','Account','To','Amount'],c=v=>`"${String(v??'').replace(/"/g,'""')}"`;dl('my-paisa.csv',[h.join(','),...L.map(t=>[t.date,TY[t.type][0],t.cat,t.party,t.desc,accName(t.acc),t.to?accName(t.to):'',(t.amount/100).toFixed(2)].map(c).join(','))].join('\n'),'text/csv')}
+async function importJSON(file){if(!file)return;let d;try{d=JSON.parse(await file.text())}catch{return alert('Not a valid JSON file.')}
+if(d.app!=='my-paisa'||!Array.isArray(d.tx)||!Array.isArray(d.acc))return alert('This is not a My Paisa backup.');
+const ids=[...d.tx,...d.acc].map(x=>x.id);if(ids.some(i=>!i)||new Set(ids).size!==ids.length)return alert('Backup has missing or duplicate IDs.');
+if(d.tx.some(t=>!TY[t.type]||!(t.amount>0)))return alert('Backup contains invalid transactions.');
+if(!confirm(`Backup v${d.version}, exported ${d.exported}\n${d.tx.length} transactions, ${d.acc.length} accounts, ${(d.cats||[]).length} categories.\n\nContinue?`))return;
+const rep=confirm('OK = REPLACE all current data.\nCancel = MERGE into current data (same IDs are overwritten).');
+if(rep)for(const s of['tx','acc','cats'])await DB.clear(s);
+for(const t of d.tx)await DB.put('tx',t);for(const a of d.acc)await DB.put('acc',a);for(const c of d.cats||[])await DB.put('cats',c);load();alert('Import complete.')}
+
+// ---- init
+$('#add').onclick=()=>{dlg.innerHTML=`<h2>Add</h2><div class="grid">${Object.entries(TY).map(([k,v])=>`<button class="ghost" onclick="openForm('${k}')">${v[0]}</button>`).join('')}</div><div class="row"><button class="ghost" onclick="dlg.close()">Close</button></div>`;show()};
+$('#theme').onclick=()=>{const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;localStorage.theme=n;render()};
+document.documentElement.dataset.theme=localStorage.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
+DB.open().then(load);
+</script>
+</body></html>
