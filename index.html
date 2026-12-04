@@ -93,7 +93,7 @@ return`<div class="row"><button onclick="openForm('borrow')">+ Borrow</button><b
 function accv(){return`<div class="row"><button onclick="openForm('transfer')">+ Transfer</button><button class="ghost" onclick="accForm()">+ New account</button></div><div class="grid">${S.acc.map(a=>`<div class="card"><small>${esc(a.name)} · ${a.kind}</small><b>${fmt(bal(a))}</b><small>Opening ${fmt(a.opening)}</small><div class="row"><button class="sm ghost" onclick="accForm('${a.id}')">Edit</button><button class="sm red" onclick="delAcc('${a.id}')">Delete</button></div></div>`).join('')}</div>`}
 function repv(){const s=stats(),r=(o)=>Object.entries(o).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${fmt(v)}</td><td>${(v/(Object.values(o).reduce((a,b)=>a+b,0))*100).toFixed(1)}%</td></tr>`).join('')||'<tr><td colspan=3>No data</td></tr>';
 return`<div class="row">${perSel()}<button class="ghost" onclick="csv(stats().T)">Export CSV</button></div><div class="grid">${card('Income',s.inc)}${card('Expenses',s.exp)}${card('Net savings',s.inc-s.exp)}${card('Net worth',s.nw)}</div><div class="cols"><div><h2>Income by category</h2><div class="wrap card"><table>${r(s.ci)}</table></div></div><div><h2>Expenses by category</h2><div class="wrap card"><table>${r(s.ce)}</table></div></div></div>`}
-function bakv(){const lb=+localStorage.lastBackup;return`<div class="card"><small>Last backup</small><b style="font-size:1rem">${lb?new Date(lb).toLocaleString():'Never'}</b><p>Your data is stored in this browser (IndexedDB). It can be lost if browser data is cleared or you switch device. Download backups regularly and keep them somewhere safe.</p><div class="row"><button onclick="exportJSON()">Export JSON backup</button><button class="ghost" onclick="csv(S.tx)">Export all CSV</button><button class="ghost" onclick="$('#imp').click()">Import backup</button><input id="imp" type="file" accept=".json" hidden onchange="importJSON(this.files[0])"></div></div>`}
+function bak0(){const lb=+localStorage.lastBackup;return`<div class="card"><small>Last backup</small><b style="font-size:1rem">${lb?new Date(lb).toLocaleString():'Never'}</b><p>Your data is stored in this browser (IndexedDB). It can be lost if browser data is cleared or you switch device. Download backups regularly and keep them somewhere safe.</p><div class="row"><button onclick="exportJSON()">Export JSON backup</button><button class="ghost" onclick="csv(S.tx)">Export all CSV</button><button class="ghost" onclick="$('#imp').click()">Import backup</button><input id="imp" type="file" accept=".json" hidden onchange="importJSON(this.files[0])"></div></div>`}
 
 // ---- forms
 const dlg=$('#dlg'),show=()=>{if(!dlg.open)dlg.showModal()};
@@ -144,6 +144,35 @@ const rep=confirm('OK = REPLACE all current data.\nCancel = MERGE into current d
 if(rep)for(const s of['tx','acc','cats'])await DB.clear(s);
 for(const t of d.tx)await DB.put('tx',t);for(const a of d.acc)await DB.put('acc',a);for(const c of d.cats||[])await DB.put('cats',c);load();alert('Import complete.')}
 
+function bakv(){return bak0()+ghCard()}
+// ---- GitHub sync (private repo, GitHub Contents API)
+let quiet=false,busy=false,syncMsg='',pend=null,tmr;
+const GH=()=>JSON.parse(localStorage.gh||'null'),API=g=>`https://api.github.com/repos/${g.user}/${g.repo}/contents/my-paisa.json`,
+hd=g=>({Authorization:'Bearer '+g.tok,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}),
+toB64=t=>{const b=new TextEncoder().encode(t);let o='';for(let i=0;i<b.length;i+=8192)o+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(o)},
+fromB64=x=>new TextDecoder().decode(Uint8Array.from(atob(x.replace(/\n/g,'')),c=>c.charCodeAt(0))),
+snap=()=>({app:'my-paisa',version:1,exported:new Date().toISOString(),tx:S.tx,acc:S.acc,cats:S.cats}),
+valid=d=>d&&d.app==='my-paisa'&&Array.isArray(d.tx)&&Array.isArray(d.acc),
+setMsg=m=>{syncMsg=m;const e=$('#gm');if(e)e.textContent=m};
+['put','del','clear'].forEach(m=>{const f=DB[m].bind(DB);DB[m]=(...a)=>{if(!quiet){localStorage.dirty=Date.now();if(GH()?.auto){clearTimeout(tmr);tmr=setTimeout(()=>syncNow(false),8000)}}return f(...a)}});
+async function ghGet(g){const r=await fetch(API(g)+'?t='+Date.now(),{headers:hd(g)});if(r.status===404)return null;if(!r.ok)throw new Error(r.status===401?'Token wrong or expired (401)':r.status===403?'Token has no permission (403)':'GitHub error '+r.status);const j=await r.json();if(!j.content)throw new Error('Backup file too large for sync');return{sha:j.sha,data:JSON.parse(fromB64(j.content))}}
+async function ghPut(g,sha){const b={message:'My Paisa sync '+new Date().toISOString(),content:toB64(JSON.stringify(snap(),null,1))};if(sha)b.sha=sha;const r=await fetch(API(g),{method:'PUT',headers:{...hd(g),'Content-Type':'application/json'},body:JSON.stringify(b)});if(r.status===404)throw new Error('Repo not found, or token has no access to it');if(r.status===401)throw new Error('Token wrong or expired (401)');if(r.status===409||r.status===422)throw new Error('GitHub changed meanwhile. Tap Sync now again');if(!r.ok)throw new Error('GitHub error '+r.status);const j=await r.json();localStorage.lastSha=j.content.sha;localStorage.syncedAt=Date.now()}
+async function applyData(d,merge){quiet=true;try{if(!merge)for(const x of['tx','acc','cats'])await DB.clear(x);const have=new Set([...S.tx,...S.acc,...S.cats].map(o=>o.id));for(const[st,k]of[['tx','tx'],['acc','acc'],['cats','cats']])for(const o of d[k]||[])if(!merge||!have.has(o.id))await DB.put(st,o)}finally{quiet=false}await load()}
+async function syncNow(manual){const g=GH();if(!g?.tok){if(manual)alert('Save your GitHub details first.');return}if(busy)return;busy=true;setMsg('Syncing…');
+try{const r=await ghGet(g),dirty=+localStorage.dirty>(+localStorage.syncedAt||0),local=S.tx.length||S.acc.length,done=()=>{localStorage.lastSha=r.sha;localStorage.syncedAt=Date.now()};
+if(!r)await ghPut(g);else if(!valid(r.data))throw new Error('The file in the repo is not a My Paisa backup');
+else if(!local){await applyData(r.data,false);done()}
+else if(r.sha===localStorage.lastSha){if(dirty)await ghPut(g,r.sha)}
+else if(!dirty&&localStorage.lastSha){await applyData(r.data,false);done()}
+else{pend=r;conflict();setMsg('Waiting for your choice');return}
+setMsg('Synced '+new Date().toLocaleTimeString())}catch(e){setMsg('Sync failed: '+e.message);if(manual)alert(e.message)}finally{busy=false}}
+function conflict(){dlg.innerHTML=`<h2>Data differs</h2><p>GitHub and this device both have data. Which should win?</p><div class="row" style="flex-direction:column;align-items:stretch"><button onclick="ghResolve('gh')">Use GitHub version (replaces this device)</button><button class="ghost" onclick="ghResolve('dev')">Use this device (overwrites GitHub)</button><button class="ghost" onclick="ghResolve('merge')">Merge both (deleted items may come back)</button><button class="ghost" onclick="dlg.close()">Decide later</button></div>`;show()}
+async function ghResolve(k){const g=GH(),r=pend;if(k==='gh'&&!confirm('This replaces the data on this device with the GitHub version. Continue?'))return;dlg.close();setMsg('Syncing…');
+try{if(k==='gh'){await applyData(r.data,false);localStorage.lastSha=r.sha;localStorage.syncedAt=Date.now()}else if(k==='dev')await ghPut(g,r.sha);else{await applyData(r.data,true);await ghPut(g,r.sha)}setMsg('Synced '+new Date().toLocaleTimeString())}catch(e){setMsg('Sync failed: '+e.message);alert(e.message)}}
+function ghCard(){const g=GH()||{user:'gpshelke',repo:'my-paisa-data'};return`<h2>GitHub sync</h2><div class="card"><label>GitHub username<input id="gu" value="${esc(g.user)}"></label><label>Repo name (private)<input id="gr" value="${esc(g.repo)}"></label><label>Access token ${g.tok?'(saved, leave blank to keep)':''}<input id="gt" type="password" autocomplete="off"></label><label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" id="ga" style="width:auto" ${g.auto?'checked':''}> Auto-sync (when opening and after changes)</label><div class="row"><button onclick="ghSave()">Save settings</button><button class="ghost" onclick="syncNow(true)">Sync now</button>${g.tok?'<button class="sm red" onclick="ghOff()">Disconnect</button>':''}</div><small id="gm">${esc(syncMsg)}</small><p><small>The token is kept in this browser only and is not included in backups. Every sync is a commit in your repo, so older versions stay in GitHub history.</small></p></div>`}
+function ghSave(){const o=GH()||{},tok=$('#gt').value.trim()||o.tok;if(!tok)return alert('Paste your token first.');localStorage.gh=JSON.stringify({user:$('#gu').value.trim(),repo:$('#gr').value.trim(),tok,auto:$('#ga').checked});alert('Saved. Now tap Sync now.');render()}
+function ghOff(){if(confirm('Remove GitHub details from this device? Your data stays.')){['gh','lastSha','syncedAt'].forEach(k=>localStorage.removeItem(k));render()}}
+const start=()=>load().then(()=>{if(GH()?.auto)syncNow(false)});
 // ---- init
 $('#add').onclick=()=>{dlg.innerHTML=`<h2>Add</h2><div class="grid">${Object.entries(TY).map(([k,v])=>`<button class="ghost" onclick="openForm('${k}')">${v[0]}</button>`).join('')}</div><div class="row"><button class="ghost" onclick="dlg.close()">Close</button></div>`;show()};
 $('#theme').onclick=()=>{const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;localStorage.theme=n;render()};
@@ -155,7 +184,7 @@ const rs=()=>b64(crypto.getRandomValues(new Uint8Array(16))),rkey=()=>Array.from
 async function mkAuth(u,pw){const s=rs(),r=rkey(),r2=rs();return[{u,s,h:await hp(pw,s),rs:r2,rh:await hp(nk(r),r2)},r]}
 let fails=0;const wait=()=>fails?new Promise(r=>setTimeout(r,Math.min(fails,6)*1000)):0,A=()=>JSON.parse(localStorage.auth);
 function authUI(h){let a=$('#auth');if(!a){a=document.createElement('div');a.id='auth';document.body.append(a)}a.innerHTML=`<div class="card" style="max-width:380px;margin:10vh auto"><h2>My Paisa</h2>${h}</div>`}
-const enter=()=>{sessionStorage.in=1;$('#auth')?.remove();load()};
+const enter=()=>{sessionStorage.in=1;$('#auth')?.remove();start()};
 function lockApp(){sessionStorage.removeItem('in');location.reload()}
 function showKey(r){authUI(`<p>This is your <b>recovery key</b>. Save it somewhere safe (screenshot or note). It is the only way to reset a forgotten password, and it is shown only once.</p><div class="card" style="font:600 1.3rem Fraunces,serif;text-align:center">${r}</div><div class="row"><button class="ghost" onclick="navigator.clipboard?.writeText('${r}')">Copy</button><button onclick="enter()">I saved it, continue</button></div>`)}
 function signup(){authUI(`<p>Create your login. It locks the app on this device.</p><form id="af"><label>Username<input name="u" required autocomplete="username"></label><label>Password (min 6)<input name="p" type="password" minlength="6" required autocomplete="new-password"></label><label>Confirm password<input name="c" type="password" required autocomplete="new-password"></label><p class="err" id="ae"></p><button>Create login</button></form>`);
@@ -168,7 +197,7 @@ function pwForm(){dlg.innerHTML=`<h2>Change password</h2><form id="f"><label>Cur
 $('#f').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),a=A();if(await hp(f.o,a.s)!==a.h)return alert('Current password is wrong.');if(f.n!==f.c)return alert('New passwords do not match.');a.s=rs();a.h=await hp(f.n,a.s);localStorage.auth=JSON.stringify(a);dlg.close();alert('Password changed.')};show()}
 function newKey(){dlg.innerHTML=`<h2>New recovery key</h2><p>The old key will stop working.</p><form id="f"><label>Your password<input name="o" type="password" required></label><div class="row"><button>Generate</button><button type="button" class="ghost" onclick="dlg.close()">Cancel</button></div></form>`;
 $('#f').onsubmit=async e=>{e.preventDefault();const a=A(),p=new FormData(e.target).get('o');if(await hp(p,a.s)!==a.h)return alert('Wrong password.');dlg.close();const[n,r]=await mkAuth(a.u,p);localStorage.auth=JSON.stringify(n);showKey(r)};show()}
-function boot(){if(!window.crypto?.subtle){alert('Login needs a secure (https) page. Opening without login.');return load()}if(!localStorage.auth)return signup();if(sessionStorage.in)return load();login()}
+function boot(){if(!window.crypto?.subtle){alert('Login needs a secure (https) page. Opening without login.');return load()}if(!localStorage.auth)return signup();if(sessionStorage.in)return start();login()}
 $('#lock').onclick=lockApp;
 DB.open().then(boot);
 </script>
